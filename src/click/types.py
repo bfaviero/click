@@ -361,8 +361,9 @@ class Choice(ParamType[_ValueT_co], t.Generic[_ValueT_co]):
         self.case_sensitive = case_sensitive
         # Normalizing every choice on every convert() call is wasteful for
         # large choice lists (hundreds of regions or enum names), so the
-        # mapping is built once and reused.
+        # mapping is reused while its inputs stay the same.
         self._mapping_cache: dict[_ValueT_co, str] | None = None
+        self._mapping_cache_key: tuple[t.Any, ...] | None = None
 
     def to_info_dict(self) -> ChoiceInfoDict[_ValueT_co]:
         return {
@@ -381,14 +382,26 @@ class Choice(ParamType[_ValueT_co], t.Generic[_ValueT_co]):
         This is a simple wrapper around :meth:`normalize_choice`, use that
         instead which is supported.
         """
-        if self._mapping_cache is None:
-            self._mapping_cache = {
-                choice: self.normalize_choice(
-                    choice=choice,
-                    ctx=ctx,
-                )
+        # An overridden normalize_choice may depend on anything in ctx, so
+        # only the default implementation's inputs are safe to key on.
+        if type(self).normalize_choice is not Choice.normalize_choice:
+            return {
+                choice: self.normalize_choice(choice=choice, ctx=ctx)
                 for choice in self.choices
             }
+
+        key = (
+            self.choices,
+            self.case_sensitive,
+            ctx.token_normalize_func if ctx is not None else None,
+        )
+
+        if self._mapping_cache is None or self._mapping_cache_key != key:
+            self._mapping_cache = {
+                choice: self.normalize_choice(choice=choice, ctx=ctx)
+                for choice in self.choices
+            }
+            self._mapping_cache_key = key
 
         return self._mapping_cache
 
