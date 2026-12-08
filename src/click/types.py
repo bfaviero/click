@@ -365,6 +365,14 @@ class Choice(ParamType[_ValueT_co], t.Generic[_ValueT_co]):
         self._mapping_cache: dict[_ValueT_co, str] | None = None
         self._mapping_cache_key: tuple[t.Any, ...] | None = None
 
+    def __getstate__(self) -> dict[str, t.Any]:
+        # The cache key can hold a context's token_normalize_func, which may
+        # not be picklable (e.g. a lambda), so the cache is not serialized.
+        state = self.__dict__.copy()
+        state["_mapping_cache"] = None
+        state["_mapping_cache_key"] = None
+        return state
+
     def to_info_dict(self) -> ChoiceInfoDict[_ValueT_co]:
         return {
             "choices": self.choices,
