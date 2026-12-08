@@ -100,3 +100,22 @@ def test_choice_normalize_choice_override_uses_current_context(runner):
     result = runner.invoke(cli, ["--env", "b"], obj="prod-")
     assert not result.exception, result.output
     assert result.output == "prod-b\n"
+
+
+def test_choice_option_pickles_after_normalized_invocation(runner):
+    import pickle
+
+    option = click.Option(["--region"], type=click.Choice(["North", "South"]))
+    cli = click.Command(
+        "cli",
+        params=[option],
+        callback=lambda region: click.echo(region),
+        context_settings={"token_normalize_func": lambda s: s.lower()},
+    )
+
+    result = runner.invoke(cli, ["--region", "SOUTH"])
+    assert not result.exception, result.output
+    assert result.output == "South\n"
+
+    restored = pickle.loads(pickle.dumps(option))
+    assert restored.type.choices == ("North", "South")
