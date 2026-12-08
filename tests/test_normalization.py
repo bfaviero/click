@@ -61,3 +61,42 @@ def test_command_normalization(runner):
 
     result = runner.invoke(cli, ["FOO"])
     assert result.output == "here!\n"
+
+
+def test_shared_choice_uses_each_context_normalizer(runner):
+    region = click.Choice(["North", "South"])
+
+    @click.group()
+    @click.option("--region", type=region)
+    def cli(region):
+        click.echo(f"group={region}")
+
+    @cli.command(context_settings=CONTEXT_SETTINGS)
+    @click.option("--region", type=region)
+    def child(region):
+        click.echo(f"child={region}")
+
+    result = runner.invoke(cli, ["--region", "North", "child", "--region", "SOUTH"])
+    assert not result.exception, result.output
+    assert result.output == "group=North\nchild=South\n"
+
+
+def test_choice_normalize_choice_override_uses_current_context(runner):
+    class PrefixedChoice(click.Choice):
+        def normalize_choice(self, choice, ctx):
+            normed = super().normalize_choice(choice, ctx)
+            prefix = ctx.obj if ctx is not None and ctx.obj else ""
+            return normed.removeprefix(prefix)
+
+    @click.command()
+    @click.option("--env", type=PrefixedChoice(["prod-a", "prod-b"]))
+    def cli(env):
+        click.echo(env)
+
+    result = runner.invoke(cli, ["--env", "prod-a"])
+    assert not result.exception, result.output
+    assert result.output == "prod-a\n"
+
+    result = runner.invoke(cli, ["--env", "b"], obj="prod-")
+    assert not result.exception, result.output
+    assert result.output == "prod-b\n"
