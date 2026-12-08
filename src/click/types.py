@@ -359,6 +359,27 @@ class Choice(ParamType[_ValueT_co], t.Generic[_ValueT_co]):
     ) -> None:
         self.choices = tuple(choices)
         self.case_sensitive = case_sensitive
+        # Normalizing every choice on every convert() call is wasteful for
+        # large choice lists (hundreds of regions or enum names), so the
+        # mapping is reused while its inputs stay the same.
+        self._mapping_cache: dict[_ValueT_co, str] | None = None
+        self._mapping_cache_key: tuple[t.Any, ...] | None = None
+
+    def __getstate__(self) -> t.Any:
+        # The cache key can hold a context's token_normalize_func, which may
+        # not be picklable (e.g. a lambda), so the cache is not serialized.
+        state: t.Any = super().__getstate__()
+        slots: dict[str, t.Any] | None = None
+
+        if isinstance(state, tuple):
+            state, slots = state
+
+        attrs: dict[str, t.Any] = {
+            **(state or {}),
+            "_mapping_cache": None,
+            "_mapping_cache_key": None,
+        }
+        return attrs if slots is None else (attrs, slots)
 
     def to_info_dict(self) -> ChoiceInfoDict[_ValueT_co]:
         return {
@@ -377,13 +398,28 @@ class Choice(ParamType[_ValueT_co], t.Generic[_ValueT_co]):
         This is a simple wrapper around :meth:`normalize_choice`, use that
         instead which is supported.
         """
-        return {
-            choice: self.normalize_choice(
-                choice=choice,
-                ctx=ctx,
-            )
-            for choice in self.choices
-        }
+        # An overridden normalize_choice may depend on anything in ctx, so
+        # only the default implementation's inputs are safe to key on.
+        if type(self).normalize_choice is not Choice.normalize_choice:
+            return {
+                choice: self.normalize_choice(choice=choice, ctx=ctx)
+                for choice in self.choices
+            }
+
+        key = (
+            self.choices,
+            self.case_sensitive,
+            ctx.token_normalize_func if ctx is not None else None,
+        )
+
+        if self._mapping_cache is None or self._mapping_cache_key != key:
+            self._mapping_cache = {
+                choice: self.normalize_choice(choice=choice, ctx=ctx)
+                for choice in self.choices
+            }
+            self._mapping_cache_key = key
+
+        return self._mapping_cache
 
     def normalize_choice(self, choice: object, ctx: Context | None) -> str:
         """
@@ -442,15 +478,14 @@ class Choice(ParamType[_ValueT_co], t.Generic[_ValueT_co]):
         matched "original" choice.
         """
         normed_value = self.normalize_choice(choice=value, ctx=ctx)
-        normalized_mapping = self._normalized_mapping(ctx=ctx)
+        by_normalized = {
+            normalized: original
+            for original, normalized in self._normalized_mapping(ctx=ctx).items()
+        }
 
         try:
-            return next(
-                original
-                for original, normalized in normalized_mapping.items()
-                if normalized == normed_value
-            )
-        except StopIteration:
+            return by_normalized[normed_value]
+        except KeyError:
             self.fail(
                 self.get_invalid_choice_message(value=value, ctx=ctx),
                 param=param,
