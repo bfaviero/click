@@ -271,6 +271,105 @@ def test_default_map_source(runner, args, default_map, expected_value, expected_
     assert f"source={expected_source}" in result.output
 
 
+@pytest.mark.parametrize(
+    ("args", "env", "default_map", "expected_value", "expected_source"),
+    [
+        # CLI arg beats env var, default_map, and default.
+        (
+            ["--name", "cli"],
+            {"NAME": "env"},
+            {"name": "mapped"},
+            "cli",
+            "COMMANDLINE",
+        ),
+        # Env var beats default_map and default.
+        ([], {"NAME": "env"}, {"name": "mapped"}, "env", "ENVIRONMENT"),
+        # default_map beats default.
+        ([], None, {"name": "mapped"}, "mapped", "DEFAULT_MAP"),
+        # Nothing set falls back to the parameter default.
+        ([], None, None, "original", "DEFAULT"),
+    ],
+)
+def test_value_source_precedence(
+    runner, args, env, default_map, expected_value, expected_source
+):
+    """Full resolution chain for a non-flag option:
+    CLI > envvar > default_map > parameter default.
+    """
+
+    @click.command()
+    @click.option("--name", default="original", envvar="NAME")
+    @click.pass_context
+    def cli(ctx, name):
+        source = ctx.get_parameter_source("name")
+        click.echo(f"name={name!r} source={source.name}")
+
+    result = runner.invoke(cli, args, env=env, default_map=default_map)
+    assert not result.exception
+    assert f"name={expected_value!r}" in result.output
+    assert f"source={expected_source}" in result.output
+
+
+@pytest.mark.parametrize(
+    ("args", "env", "default_map", "expected_value", "expected_source"),
+    [
+        # Prefix-derived envvar beats default_map and default.
+        (
+            ["sub"],
+            {"APP_SUB_NAME": "env"},
+            {"sub": {"name": "mapped"}},
+            "env",
+            "ENVIRONMENT",
+        ),
+        # CLI arg beats the prefix-derived envvar.
+        (
+            ["sub", "--name", "cli"],
+            {"APP_SUB_NAME": "env"},
+            {"sub": {"name": "mapped"}},
+            "cli",
+            "COMMANDLINE",
+        ),
+        # default_map for a subcommand is nested under its command name.
+        (["sub"], None, {"sub": {"name": "mapped"}}, "mapped", "DEFAULT_MAP"),
+        # Nothing set falls back to the parameter default.
+        (["sub"], None, None, "original", "DEFAULT"),
+        # The subcommand prefix includes its name: APP_NAME is not read.
+        (["sub"], {"APP_NAME": "env"}, None, "original", "DEFAULT"),
+        # A flat top-level key does not reach the subcommand's context.
+        (["sub"], None, {"name": "mapped"}, "original", "DEFAULT"),
+    ],
+)
+def test_subcommand_auto_envvar_prefix_source(
+    runner, args, env, default_map, expected_value, expected_source
+):
+    """A subcommand inherits ``auto_envvar_prefix`` as ``APP_SUB`` and reads
+    its own nested ``default_map``; both take part in the resolution chain
+    at the correct tier.
+    """
+
+    @click.group()
+    def cli():
+        pass
+
+    @cli.command()
+    @click.option("--name", default="original")
+    @click.pass_context
+    def sub(ctx, name):
+        source = ctx.get_parameter_source("name")
+        click.echo(f"name={name!r} source={source.name}")
+
+    result = runner.invoke(
+        cli,
+        args,
+        env=env,
+        default_map=default_map,
+        auto_envvar_prefix="APP",
+    )
+    assert not result.exception
+    assert f"name={expected_value!r}" in result.output
+    assert f"source={expected_source}" in result.output
+
+
 def test_parameter_source_during_paramtype_convert(runner):
     """``get_parameter_source()`` is available during ``ParamType.convert``."""
 
