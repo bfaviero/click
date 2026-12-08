@@ -546,3 +546,26 @@ def test_unset_in_default_map(runner):
     result = runner.invoke(cli, [])
     assert result.exit_code == 0
     assert result.output.strip() == "port=8000"
+
+
+def test_envvar_overrides_default_map(runner):
+    """An environment variable takes precedence over ``default_map``, matching the
+    documented order: COMMANDLINE > ENVIRONMENT > DEFAULT_MAP > DEFAULT.
+    """
+
+    @click.command()
+    @click.option("--region", envvar="DEPLOY_REGION")
+    @click.pass_context
+    def cli(ctx, region):
+        source = ctx.get_parameter_source("region")
+        click.echo(f"region={region!r} source={source.name}")
+
+    result = runner.invoke(
+        cli,
+        [],
+        env={"DEPLOY_REGION": "us-east-1"},
+        default_map={"region": "us-west-2"},
+    )
+    assert not result.exception
+    assert "region='us-east-1'" in result.output
+    assert f"source={ParameterSource.ENVIRONMENT.name}" in result.output
