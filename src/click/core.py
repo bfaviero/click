@@ -2689,12 +2689,6 @@ class Parameter(ABC):
         )
 
         if value is UNSET:
-            envvar_value = self.value_from_envvar(ctx)
-            if envvar_value is not None:
-                value = envvar_value
-                source = ParameterSource.ENVIRONMENT
-
-        if value is UNSET:
             default_map_value = ctx.lookup_default(self.name)
             if default_map_value is not None or ctx._default_map_has(self.name):
                 value = default_map_value
@@ -2704,6 +2698,12 @@ class Parameter(ABC):
                 # parameters, matching value_from_envvar behavior.
                 if isinstance(value, str) and self.nargs != 1:
                     value = self.type.split_envvar_value(value)
+
+        if value is UNSET:
+            envvar_value = self.value_from_envvar(ctx)
+            if envvar_value is not None:
+                value = envvar_value
+                source = ParameterSource.ENVIRONMENT
 
         if value is UNSET:
             default_value = self.get_default(ctx)
