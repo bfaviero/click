@@ -359,6 +359,10 @@ class Choice(ParamType[_ValueT_co], t.Generic[_ValueT_co]):
     ) -> None:
         self.choices = tuple(choices)
         self.case_sensitive = case_sensitive
+        # Normalizing every choice on every convert() call is wasteful for
+        # large choice lists (hundreds of regions or enum names), so the
+        # mapping is built once and reused.
+        self._mapping_cache: dict[_ValueT_co, str] | None = None
 
     def to_info_dict(self) -> ChoiceInfoDict[_ValueT_co]:
         return {
@@ -377,13 +381,16 @@ class Choice(ParamType[_ValueT_co], t.Generic[_ValueT_co]):
         This is a simple wrapper around :meth:`normalize_choice`, use that
         instead which is supported.
         """
-        return {
-            choice: self.normalize_choice(
-                choice=choice,
-                ctx=ctx,
-            )
-            for choice in self.choices
-        }
+        if self._mapping_cache is None:
+            self._mapping_cache = {
+                choice: self.normalize_choice(
+                    choice=choice,
+                    ctx=ctx,
+                )
+                for choice in self.choices
+            }
+
+        return self._mapping_cache
 
     def normalize_choice(self, choice: object, ctx: Context | None) -> str:
         """
@@ -442,15 +449,14 @@ class Choice(ParamType[_ValueT_co], t.Generic[_ValueT_co]):
         matched "original" choice.
         """
         normed_value = self.normalize_choice(choice=value, ctx=ctx)
-        normalized_mapping = self._normalized_mapping(ctx=ctx)
+        by_normalized = {
+            normalized: original
+            for original, normalized in self._normalized_mapping(ctx=ctx).items()
+        }
 
         try:
-            return next(
-                original
-                for original, normalized in normalized_mapping.items()
-                if normalized == normed_value
-            )
-        except StopIteration:
+            return by_normalized[normed_value]
+        except KeyError:
             self.fail(
                 self.get_invalid_choice_message(value=value, ctx=ctx),
                 param=param,
