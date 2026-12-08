@@ -119,3 +119,29 @@ def test_choice_option_pickles_after_normalized_invocation(runner):
 
     restored = pickle.loads(pickle.dumps(option))
     assert restored.type.choices == ("North", "South")
+
+
+def test_slotted_choice_subclass_survives_pickle_and_deepcopy(runner):
+    import copy
+    import pickle
+
+    option = click.Option(["--env"], type=SlottedPrefixChoice(["prod-a", "prod-b"]))
+
+    for restored in (pickle.loads(pickle.dumps(option)), copy.deepcopy(option)):
+        cli = click.Command(
+            "cli", params=[restored], callback=lambda env: click.echo(env)
+        )
+        result = runner.invoke(cli, ["--env", "a"])
+        assert not result.exception, result.output
+        assert result.output == "prod-a\n"
+
+
+class SlottedPrefixChoice(click.Choice):
+    __slots__ = ("prefix",)
+
+    def __init__(self, choices, prefix="prod-"):
+        super().__init__(choices)
+        self.prefix = prefix
+
+    def normalize_choice(self, choice, ctx):
+        return super().normalize_choice(choice, ctx).removeprefix(self.prefix)
